@@ -1,1 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Referencia y cámara</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#e8b44c;color:#fff;font:14px system-ui,sans-serif}
+body{display:flex;flex-direction:column;gap:2px}
+section{position:relative;flex:1 1 50%;min-height:0;overflow:hidden;background:#000}
+#arriba{touch-action:none}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+img{position:absolute;left:50%;top:50%;object-fit:contain}
+img:not([src]){display:none}
+.btn{background:#000a;color:#fff;border:1px solid #fff5;border-radius:8px;padding:8px 12px;font:inherit}
+#cargar{position:absolute;top:calc(8px + env(safe-area-inset-top));right:8px}
+#centro{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);white-space:nowrap}
+#flecha{position:fixed;z-index:2;bottom:calc(4px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:#0006;border:0;color:#fff9;width:64px;height:28px;border-radius:14px}
+#menu{position:fixed;z-index:2;left:8px;right:8px;bottom:calc(38px + env(safe-area-inset-bottom));background:#000b;border-radius:12px;padding:10px 14px}
+#menu[hidden],#centro[hidden],#aviso:empty{display:none}
+label{display:flex;align-items:center;gap:10px;min-height:40px}
+label span{width:52px}
+label output{width:44px;text-align:right}
+.fila{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+input[type=range]{flex:1;accent-color:#e8b44c}
+input:disabled{opacity:.3}
+small{display:block;color:#bbb}
+#aviso{position:absolute;top:8px;left:8px;right:8px;background:#000c;padding:8px;border-radius:8px}
+</style>
+</head>
+<body>
+<section id="arriba">
+  <img id="foto" alt="Imagen de referencia">
+  <button class="btn" id="centro">Elegir imagen</button>
+  <button class="btn" id="cargar">Cambiar</button>
+  <input type="file" id="archivo" accept="image/*" hidden>
+</section>
+<section id="camara">
+  <video id="video" autoplay playsinline muted></video>
+  <div id="aviso" role="status"></div>
+</section>
+<div id="menu" hidden>
+  <label><span>Zoom</span><input type="range" id="zoom" min="1" max="5" step="0.05" value="1"></label>
+  <label><span>Enfoque</span><input type="range" id="foco" min="0" max="50" step="1" value="25" disabled><output id="cm">--</output></label>
+  <div class="fila">
+    <button class="btn" id="auto" disabled>Enfoque automático</button>
+    <button class="btn" id="girar">Girar imagen ↻</button>
+    <button class="btn" id="cambiar">Intercambiar ⇅</button>
+  </div>
+  <small id="nota"></small>
+</div>
+<button id="flecha" aria-label="Controles">▲</button>
+<script>
+const $=id=>document.getElementById(id);
+const arriba=$('arriba'),foto=$('foto'),video=$('video');
 
+// Imagen: cargar, arrastrar y pellizcar
+let s=1,x=0,y=0;
+const dedos=new Map();
+let giro=0;
+const pintar=()=>foto.style.transform=`translate(-50%,-50%) translate(${x}px,${y}px) scale(${s}) rotate(${giro}deg)`;
+function ajustar(){
+  const lado=giro%180!==0,w=arriba.clientWidth,h=arriba.clientHeight;
+  foto.style.width=(lado?h:w)+'px';foto.style.height=(lado?w:h)+'px';
+  pintar();
+}
+new ResizeObserver(ajustar).observe(arriba);
+$('girar').onclick=()=>{giro=(giro+90)%360;s=1;x=y=0;ajustar()};
+let invertido=false;
+$('cambiar').onclick=()=>{invertido=!invertido;$('camara').style.order=invertido?-1:0};
+const reiniciar=()=>{s=1;x=y=0;pintar()};
+$('cargar').onclick=$('centro').onclick=()=>$('archivo').click();
+$('archivo').onchange=e=>{
+  const f=e.target.files[0]; if(!f)return;
+  if(foto.src)URL.revokeObjectURL(foto.src);
+  foto.src=URL.createObjectURL(f);bd('readwrite',a=>a.put(f,'foto'));$('centro').hidden=true;giro=0;s=1;x=y=0;ajustar();
+};
+function punto(e){
+  const r=arriba.getBoundingClientRect();
+  return{x:e.clientX-r.left-r.width/2,y:e.clientY-r.top-r.height/2};
+}
+let ultimoToque=0;
+arriba.onpointerdown=e=>{
+  if(e.target.tagName==='BUTTON')return;
+  arriba.setPointerCapture(e.pointerId);
+  dedos.set(e.pointerId,punto(e));
+  if(dedos.size===1){if(e.timeStamp-ultimoToque<280)reiniciar();ultimoToque=e.timeStamp}
+};
+arriba.onpointermove=e=>{
+  if(!dedos.has(e.pointerId))return;
+  const antes=[...dedos.values()].slice(0,2);
+  dedos.set(e.pointerId,punto(e));
+  const ahora=[...dedos.values()].slice(0,2);
+  const medio=p=>({x:p.reduce((a,q)=>a+q.x,0)/p.length,y:p.reduce((a,q)=>a+q.y,0)/p.length});
+  const a=medio(antes),b=medio(ahora);
+  let k=1;
+  if(ahora.length===2){
+    const d=p=>Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+    k=Math.min(12,Math.max(.5,s*d(ahora)/(d(antes)||1)))/s;
+  }
+  x=b.x-(a.x-x)*k;y=b.y-(a.y-y)*k;s*=k;pintar();
+};
+arriba.onpointerup=arriba.onpointercancel=e=>dedos.delete(e.pointerId);
+
+// Cámara
+let pista,caps={};
+const aplicar=c=>pista.applyConstraints({advanced:[c]}).catch(()=>$('nota').textContent='La cámara rechazó ese ajuste.');
+async function iniciar(){
+  try{
+    const flujo=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+    video.srcObject=flujo;
+    pista=flujo.getVideoTracks()[0];
+    await new Promise(r=>setTimeout(r,500));
+    caps=pista.getCapabilities?pista.getCapabilities():{};
+    const z=$('zoom'),f=$('foco');
+    if(caps.zoom){
+      z.min=caps.zoom.min;z.max=caps.zoom.max;z.step=caps.zoom.step||.1;
+      z.value=pista.getSettings().zoom||caps.zoom.min;
+    }
+    if(caps.focusDistance&&(caps.focusMode||[]).includes('manual')){
+      const actual=Math.round((pista.getSettings().focusDistance||.25)*100);
+      f.value=Math.min(50,actual);$('cm').textContent=f.value+' cm';
+      const minimo=Math.round(caps.focusDistance.min*100);
+      if(minimo>0)$('nota').textContent='Enfoque mínimo que informa la cámara: '+minimo+' cm.';
+      f.disabled=false;$('auto').disabled=!caps.focusMode.includes('continuous');
+    }else $('nota').textContent='Este navegador o cámara no permite enfoque manual.';
+    $('aviso').textContent='';
+    reponer();
+  }catch(e){
+    $('aviso').textContent='No se pudo abrir la cámara ('+e.name+'). Activa el permiso de cámara en los ajustes de la app.';
+  }
+}
+$('zoom').oninput=e=>{
+  const v=+e.target.value;
+  if(caps.zoom)aplicar({zoom:v});else video.style.transform=`scale(${v})`;
+};
+$('foco').oninput=e=>{
+  const {min,max}=caps.focusDistance;
+  const d=Math.min(max,Math.max(min,e.target.value/100));
+  $('cm').textContent=Math.round(d*100)+' cm';
+  aplicar({focusMode:'manual',focusDistance:d});
+};
+$('auto').onclick=()=>aplicar({focusMode:'continuous'});
+$('flecha').onclick=()=>{
+  const m=$('menu');m.hidden=!m.hidden;$('flecha').textContent=m.hidden?'▲':'▼';
+};
+
+// Persistencia
+function bd(modo,accion){
+  return new Promise((ok,mal)=>{
+    const p=indexedDB.open('referencia',1);
+    p.onupgradeneeded=()=>p.result.createObjectStore('a');
+    p.onerror=()=>mal(p.error);
+    p.onsuccess=()=>{const tx=p.result.transaction('a',modo),q=accion(tx.objectStore('a'));tx.oncomplete=()=>{ok(q.result);p.result.close()}};
+  });
+}
+function guardar(){
+  localStorage.setItem('estado',JSON.stringify({s,x,y,giro,invertido,zoom:$('zoom').value,foco:$('foco').value,manual,menu:!$('menu').hidden}));
+}
+let previo={};try{previo=JSON.parse(localStorage.getItem('estado'))||{}}catch(e){}
+let manual=!!previo.manual;
+$('foco').addEventListener('input',()=>manual=true);
+$('auto').addEventListener('click',()=>manual=false);
+if(previo.invertido)$('cambiar').onclick();
+if(previo.menu)$('flecha').onclick();
+if(previo.zoom)$('zoom').value=previo.zoom;
+bd('readonly',a=>a.get('foto')).then(f=>{
+  if(!f)return;
+  foto.src=URL.createObjectURL(f);$('centro').hidden=true;
+  s=previo.s||1;x=previo.x||0;y=previo.y||0;giro=previo.giro||0;ajustar();
+});
+for(const ev of ['pointerup','input','click','change'])document.addEventListener(ev,()=>setTimeout(guardar,50),true);
+function reponer(){
+  const g=JSON.parse(localStorage.getItem('estado')||'{}');
+  if(g.zoom){$('zoom').value=g.zoom;$('zoom').oninput({target:$('zoom')})}
+  if(g.manual&&!$('foco').disabled){$('foco').value=g.foco;$('foco').oninput({target:$('foco')})}
+}
+
+// Pantalla encendida y reinicio de cámara al volver
+const despierta=()=>navigator.wakeLock?.request('screen').catch(()=>{});
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible'){guardar();pista?.stop();return}
+  despierta();
+  if(!pista||pista.readyState==='ended')iniciar();
+});
+despierta();iniciar();
+</script>
+</body>
+</html>
